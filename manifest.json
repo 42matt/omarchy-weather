@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "42matt.weather",
+  "name": "My Weather",
+  "version": "0.1.0",
+  "author": "42matt",
+  "description": "Omarchy weather with barometric pressure and air quality",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "My Weather",
+    "description": "Omarchy weather with barometric pressure and air quality",
+    "category": "Info",
+    "allowMultiple": false,
+    "settingsForm": "weatherSettings"
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.weather"
+  }
+}
