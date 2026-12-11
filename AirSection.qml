@@ -38,8 +38,11 @@ Column {
   readonly property int currentIndex: !series ? -1 : (measured ? series.latestIndex : series.nowIndex)
   // The hour under the mouse, or -1.
   property int hoverIndex: -1
-  readonly property int shownIndex: !series ? -1
+  // The reading above the graph stays on the current hour; hovering only marks the graph and shows a tooltip.
+  readonly property int shownIndex: currentIndex
+  readonly property int hoverMark: !series ? -1
     : (hoverIndex >= 0 && hoverIndex < series.points.length ? hoverIndex : currentIndex)
+  readonly property var hovered: (series && hoverIndex >= 0 && hoverIndex < series.points.length) ? series.points[hoverIndex] : null
   readonly property var shown: shownIndex >= 0 ? series.points[shownIndex] : null
   readonly property int level: shown ? Air.airLevel(field, shown.value) : -1
 
@@ -79,43 +82,106 @@ Column {
     return dayLabel(time) + " " + time.slice(11, 13) + ":00"
   }
 
-  // ---- Title, the chosen station, and the button for the dropdown.
+  function pick(value) {
+    // Read everything first: closing the picker destroys the dropdown.
+    var panel = section.panel
+    var store = section.store
+    var chosen = null
+    store.places.forEach(function(p) { if (String(p.station.id) === value) chosen = p.station })
+    if (!chosen) store.stations.forEach(function(s) { if (String(s.id) === value) chosen = s })
+    Qt.callLater(function() {
+      panel.pickingStation = false
+      if (value === "key") panel.airSetupOpen = true
+      else if (value === "city") store.useCity()
+      else if (chosen) {
+        // Land on something the station actually measures.
+        if (!chosen.sensors[panel.airSettings.active]) {
+          var best = chosen.sensors.pm2_5 ? "pm2_5" : Object.keys(chosen.sensors)[0]
+          if (panel.airSettings.metrics.indexOf(best) === -1) panel.toggleAirMetric(best)
+          else panel.showAirMetric(best)
+        }
+        store.useStation(chosen)
+      }
+    })
+  }
+
+  // ---- Current reading on the left; where the data comes from on the right.
   Item {
     width: parent.width
-    height: stationButton.height
+    height: Math.max(section.series ? reading.height : 0, stationChip.height)
 
-    PanelSectionHeader {
-      anchors.left: parent.left
+    Row {
+      id: reading
+      visible: !!section.series
       anchors.verticalCenter: parent.verticalCenter
-      text: section.strings.t("air.title")
-      foreground: section.foreground
-      fontFamily: section.fontFamily
+      spacing: Style.space(8)
+
+      Text {
+        id: bigValue
+        textFormat: Text.PlainText
+        text: section.shown ? section.number(section.shown.value) : ""
+        color: section.foreground
+        font.family: section.fontFamily
+        font.pixelSize: Style.font.title
+      }
+      Text {
+        textFormat: Text.PlainText
+        visible: text !== ""
+        anchors.baseline: bigValue.baseline
+        // The index has no unit worth printing.
+        text: section.series && section.activeKey !== "aqi" ? section.series.unit : ""
+        color: section.dim
+        font.family: section.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+      Rectangle {
+        visible: section.level >= 0
+        anchors.verticalCenter: parent.verticalCenter
+        width: Style.space(8)
+        height: width
+        radius: width / 2
+        color: section.levelColor(section.level)
+      }
+      Text {
+        textFormat: Text.PlainText
+        visible: text !== ""
+        anchors.baseline: bigValue.baseline
+        text: section.levelName(section.level)
+        color: section.foreground
+        font.family: section.fontFamily
+        font.pixelSize: Style.font.bodySmall
+      }
+      Text {
+        textFormat: Text.PlainText
+        anchors.baseline: bigValue.baseline
+        text: {
+          if (!section.shown) return ""
+          if (section.shownIndex === section.series.nowIndex) return "· " + section.strings.t("air.now")
+          var time = section.when(section.shown.time)
+          if (section.measured) return "· " + section.strings.t("air.measuredAtTime").arg(time)
+          return "· " + (section.shownIndex > section.series.nowIndex ? section.strings.t("air.forecastAtTime").arg(time) : time)
+        }
+        color: section.dim
+        font.family: section.fontFamily
+        font.pixelSize: Style.font.caption
+      }
     }
 
-    Text {
-      textFormat: Text.PlainText
-      visible: !!section.store.place && !section.panel.pickingStation
-      anchors.right: stationButton.left
-      anchors.rightMargin: Style.space(8)
-      anchors.verticalCenter: parent.verticalCenter
-      width: Math.min(implicitWidth, parent.width * 0.6)
-      elide: Text.ElideRight
-      text: section.store.place ? section.store.place.name : ""
-      color: section.dim
-      font.family: section.fontFamily
-      font.pixelSize: Style.font.bodySmall
-    }
-
-    // Gray when there is no station to choose.
-    PanelActionButton {
-      id: stationButton
+    // The weather model, or the measuring station; click to choose.
+    Button {
+      id: stationChip
       anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      text: (section.store.place ? section.store.place.name : section.strings.t("air.sourceModel")).toUpperCase() + " ▾"
       iconText: "\u{F034E}"
+      iconSize: Style.font.body
+      tooltipText: section.strings.t("station.button")
       enabled: section.store.available || section.panel.pickingStation
       bordered: section.panel.pickingStation || !!section.store.place
-      tooltipText: section.strings.t("station.button")
-      foreground: section.foreground
+      foreground: Qt.darker(section.foreground, 1.4)
       fontFamily: section.fontFamily
+      fontSize: Style.font.body
+      verticalPadding: Style.space(2)
       onClicked: {
         // Without a key, explain first.
         if (!section.store.hasKey) section.panel.airSetupOpen = true
@@ -167,29 +233,6 @@ Column {
     }
   }
 
-  function pick(value) {
-    // Read everything first: closing the picker destroys the dropdown.
-    var panel = section.panel
-    var store = section.store
-    var chosen = null
-    store.places.forEach(function(p) { if (String(p.station.id) === value) chosen = p.station })
-    if (!chosen) store.stations.forEach(function(s) { if (String(s.id) === value) chosen = s })
-    Qt.callLater(function() {
-      panel.pickingStation = false
-      if (value === "key") panel.airSetupOpen = true
-      else if (value === "city") store.useCity()
-      else if (chosen) {
-        // Land on something the station actually measures.
-        if (!chosen.sensors[panel.airSettings.active]) {
-          var best = chosen.sensors.pm2_5 ? "pm2_5" : Object.keys(chosen.sensors)[0]
-          if (panel.airSettings.metrics.indexOf(best) === -1) panel.toggleAirMetric(best)
-          else panel.showAirMetric(best)
-        }
-        store.useStation(chosen)
-      }
-    })
-  }
-
   // ---- Chips. While choosing, every metric is listed and a click toggles it.
   Flow {
     width: parent.width
@@ -203,13 +246,13 @@ Column {
         readonly property bool picked: section.panel.airSettings.metrics.indexOf(modelData) !== -1
         text: section.metricLabel(modelData)
         iconText: section.choosing && picked ? "✓" : ""
-        iconSize: Style.font.bodySmall
+        iconSize: Style.font.caption
         selected: section.choosing ? picked : modelData === section.activeKey
         bordered: true
         foreground: section.foreground
         fontFamily: section.fontFamily
-        fontSize: Style.font.bodySmall
-        verticalPadding: Style.spacing.xs
+        fontSize: Style.font.caption
+        verticalPadding: Style.space(2)
         onClicked: {
           if (section.choosing) section.panel.toggleAirMetric(modelData)
           else section.panel.showAirMetric(modelData)
@@ -223,73 +266,9 @@ Column {
       bordered: true
       foreground: section.foreground
       fontFamily: section.fontFamily
-      fontSize: Style.font.bodySmall
-      verticalPadding: Style.spacing.xs
+      fontSize: Style.font.caption
+      verticalPadding: Style.space(2)
       onClicked: section.choosing = !section.choosing
-    }
-  }
-
-  // ---- Reading for now, or for the hour under the mouse.
-  Item {
-    visible: !!section.series
-    width: parent.width
-    height: reading.height
-
-    Row {
-      id: reading
-      spacing: Style.space(8)
-
-      Text {
-        id: bigValue
-        textFormat: Text.PlainText
-        text: section.shown ? section.number(section.shown.value) : ""
-        color: section.foreground
-        font.family: section.fontFamily
-        font.pixelSize: Style.font.title
-      }
-      Text {
-        textFormat: Text.PlainText
-        visible: text !== ""
-        anchors.baseline: bigValue.baseline
-        // The index has no unit worth printing.
-        text: section.series && section.activeKey !== "aqi" ? section.series.unit : ""
-        color: section.dim
-        font.family: section.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-      Rectangle {
-        visible: section.level >= 0
-        anchors.verticalCenter: parent.verticalCenter
-        width: Style.space(8)
-        height: width
-        radius: width / 2
-        color: section.levelColor(section.level)
-      }
-      Text {
-        textFormat: Text.PlainText
-        visible: text !== ""
-        anchors.baseline: bigValue.baseline
-        text: section.levelName(section.level)
-        color: section.foreground
-        font.family: section.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
-    }
-
-    Text {
-      textFormat: Text.PlainText
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      text: {
-        if (!section.shown) return ""
-        if (section.shownIndex === section.series.nowIndex) return section.strings.t("air.now")
-        var time = section.when(section.shown.time)
-        if (section.measured && section.hoverIndex < 0) return section.strings.t("air.measuredAtTime").arg(time)
-        return section.shownIndex > section.series.nowIndex ? section.strings.t("air.forecastAtTime").arg(time) : time
-      }
-      color: section.dim
-      font.family: section.fontFamily
-      font.pixelSize: Style.font.caption
     }
   }
 
@@ -304,7 +283,7 @@ Column {
       anchors.fill: parent
 
       readonly property var series: section.series
-      readonly property int marked: section.shownIndex
+      readonly property int marked: section.hoverMark
       readonly property color ink: Commons.Color.accent
       readonly property color faint: section.dim
       readonly property string labelFont: Style.font.caption + "px \"" + section.fontFamily + "\""
@@ -411,6 +390,37 @@ Column {
       }
       onExited: section.hoverIndex = -1
     }
+
+    // Hover info: the hour's value, level and time, floating over the graph.
+    Rectangle {
+      id: tip
+      visible: !!section.hovered
+      readonly property real anchorX: section.hovered ? graph.xAt(section.hoverIndex) : 0
+      x: Math.max(0, Math.min(parent.width - width, anchorX - width / 2))
+      y: 0
+      width: tipText.implicitWidth + Style.space(16)
+      height: tipText.implicitHeight + Style.space(8)
+      radius: Style.cornerRadius
+      color: Qt.rgba(0, 0, 0, 0.75)
+      border.width: 1
+      border.color: Qt.rgba(section.foreground.r, section.foreground.g, section.foreground.b, 0.2)
+
+      Text {
+        id: tipText
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        color: section.foreground
+        font.family: section.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        text: {
+          var h = section.hovered
+          if (!h) return ""
+          var value = h.value === null ? "—" : section.number(h.value) + (section.activeKey !== "aqi" ? " " + section.series.unit : "")
+          var name = h.value === null ? "" : section.levelName(Air.airLevel(section.field, h.value))
+          return section.when(h.time) + "  ·  " + value + (name ? "  ·  " + name : "")
+        }
+      }
+    }
   }
 
   // ---- Where it is heading.
@@ -427,9 +437,9 @@ Column {
 
   // ---- Where the numbers come from.
   Note {
-    visible: !!section.series
+    visible: !!section.series && !!section.station
     text: {
-      if (!section.station) return section.strings.t("air.model")
+      if (!section.station) return ""
       if (section.measured)
         return section.strings.t("air.measuredBy").arg(section.station.name).arg(Commons.I18n.formatNumber(section.station.distanceKm))
       if (!section.station.sensors[section.activeKey]) return section.strings.t("air.notMeasured")

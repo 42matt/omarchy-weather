@@ -39,21 +39,30 @@ Column {
 
   Keys.onEscapePressed: setup.back()
 
-  Action { iconText: "\u{F004D}"; text: setup.strings.t("setup.back"); onClicked: setup.back() }
+  Item {
+    width: parent.width
+    height: backButton.height
 
-  Text {
-    textFormat: Text.PlainText
-    text: setup.strings.t("setup.title")
-    color: setup.foreground
-    font.family: setup.fontFamily
-    font.pixelSize: Style.font.heading
-    font.bold: true
+    Text {
+      textFormat: Text.PlainText
+      anchors.left: parent.left
+      anchors.right: backButton.left
+      anchors.rightMargin: Style.space(12)
+      anchors.verticalCenter: parent.verticalCenter
+      elide: Text.ElideRight
+      text: setup.strings.t("setup.why")
+      color: setup.foreground
+      font.family: setup.fontFamily
+      font.pixelSize: Style.font.body
+    }
+
+    Action {
+      id: backButton
+      anchors.right: parent.right
+      text: setup.strings.t("setup.back") + " →"
+      onClicked: setup.back()
+    }
   }
-
-  Body { text: setup.strings.t("setup.intro") }
-
-  Header { text: setup.strings.t("setup.whyTitle") }
-  Body { text: setup.strings.t("setup.why") }
 
   Header { text: setup.strings.t("setup.howTitle") }
   Body { text: setup.strings.t("setup.step1") }
@@ -107,15 +116,6 @@ Column {
       onClicked: setup.chooseStation()
     }
     Action { text: setup.strings.t("setup.remove"); onClicked: setup.store.removeKey() }
-  }
-
-  PanelSeparator { foreground: setup.foreground }
-
-  Header { text: setup.strings.t("setup.whereTitle") }
-  Body { text: setup.strings.t("setup.where") }
-  Body {
-    color: setup.store.keyringProtection === "plain" ? Commons.Color.warning : setup.foreground
-    text: setup.strings.t("setup." + setup.store.keyringProtection)
   }
 
   component Header: PanelSectionHeader {

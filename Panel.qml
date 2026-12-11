@@ -844,7 +844,7 @@ Panel {
 
             Text {
               id: locationIcon
-              text: ""  // nf-fa-map_marker
+              text: ""  // nf-fa-map_marker
               color: Qt.darker(root.bar.foreground, 1.4)
               font.family: root.bar.fontFamily
               font.pixelSize: Style.font.body
