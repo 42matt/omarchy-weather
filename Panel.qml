@@ -71,7 +71,7 @@ Panel {
   readonly property string reportPressure: pressure ? Air.formatPressure(pressure.hPa, useImperial, Commons.I18n.formatNumber) : "—"
   readonly property string reportPressureChange: {
     var change = pressure ? Air.formatPressureChange(pressure.changePercent, Commons.I18n.formatNumber) : ""
-    return change === "" ? "" : strings.t("pressure.today").arg(change)
+    return change
   }
 
   // Air quality: the hourly report, and which metrics have a chip.
@@ -180,6 +180,7 @@ Panel {
         }
       }
     }
+
   }
 
   Timer {
@@ -743,97 +744,18 @@ Panel {
           width: weatherScroll.width
           spacing: Style.space(14)
 
-      // ---- Hero row: big icon + temp on the left; location and stats stacked on the right.
+      // ---- Hero row: location and weather on the left; current readings on the right.
       Item {
         width: parent.width
-        height: Math.max(heroLeft.height, heroRight.height)
+        height: Math.max(heroLeft.implicitHeight, heroRight.implicitHeight)
 
-        Row {
+        Column {
           id: heroLeft
+          width: parent.width - heroRight.width - Style.space(52)
           anchors.left: parent.left
           anchors.leftMargin: Style.space(16)
           anchors.verticalCenter: parent.verticalCenter
-          spacing: Style.space(16)
-
-          Text {
-            id: heroIcon
-            textFormat: Text.PlainText
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: 5
-            text: root.label || "—"
-            color: root.bar.foreground
-            font.family: root.bar.fontFamily
-            // Decorative condition emoji; intentionally larger than the
-            // Style.font.* scale's displayLarge (28).
-            font.pixelSize: 64
-          }
-
-          Row {
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(2)
-            // A reading and its unit ("13 °C") stay in that order in a
-            // right-to-left layout too, the way bidi text keeps them.
-            LayoutMirroring.enabled: false
-
-            Text {
-              id: tempBig
-              textFormat: Text.PlainText
-              text: root.reportTempNum || "—"
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
-              // Hero temperature read-out; deliberately oversized, outside
-              // the Style.font.* scale.
-              font.pixelSize: 56
-              font.bold: true
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: root.current ? root.tempUnit : ""
-              color: root.bar.foreground
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.display
-              anchors.top: tempBig.top
-              anchors.topMargin: Style.space(10)
-            }
-          }
-        }
-
-        Column {
-          id: heroRight
-          width: Style.space(190)
-          anchors.right: parent.right
-          anchors.rightMargin: Style.space(20)
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: Style.space(12)
-
-          Row {
-            visible: !root.editingLocation && root.reportLocation !== ""
-            spacing: Style.space(6)
-
-            TapHandler {
-              onTapped: root.startEditingLocation()
-            }
-            HoverHandler {
-              cursorShape: Qt.PointingHandCursor
-            }
-
-            Text {
-              text: ""  // nf-fa-map_marker
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.body
-              anchors.verticalCenter: parent.verticalCenter
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: (root.reportLocation || "").toUpperCase()
-              color: Qt.darker(root.bar.foreground, 1.4)
-              font.family: root.bar.fontFamily
-              font.pixelSize: Style.font.body
-              font.letterSpacing: 1
-              anchors.verticalCenter: parent.verticalCenter
-            }
-          }
+          spacing: Style.space(10)
 
           TextField {
             id: locationField
@@ -863,9 +785,6 @@ Panel {
               }
             }
 
-            // Reset a saved city back to IP auto-detect or cancel editing
-            // without changing it. While a committed location is loading, the
-            // spinner occupies the same box.
             Row {
               id: locationEditActions
               visible: !root.savingLocation
@@ -894,8 +813,8 @@ Panel {
             }
 
             Text {
-              visible: root.savingLocation
               textFormat: Text.PlainText
+              visible: root.savingLocation
               anchors.centerIn: locationEditActions
               text: "󰦖"
               font.family: root.bar.fontFamily
@@ -911,22 +830,99 @@ Panel {
             }
           }
 
-        }
-      }
+          Row {
+            visible: !root.editingLocation && root.reportLocation !== ""
+            width: parent.width
+            spacing: Style.space(6)
 
-      // ---- Current readings.
-      Item {
-        visible: !!root.current
-        width: parent.width
-        height: weatherStats.height
+            TapHandler {
+              onTapped: root.startEditingLocation()
+            }
+            HoverHandler {
+              cursorShape: Qt.PointingHandCursor
+            }
+
+            Text {
+              id: locationIcon
+              text: ""  // nf-fa-map_marker
+              color: Qt.darker(root.bar.foreground, 1.4)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.body
+              anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+              id: locationName
+              textFormat: Text.PlainText
+              text: (root.reportLocation || "").toUpperCase()
+              width: parent.width - locationIcon.implicitWidth - parent.spacing
+              elide: Text.ElideRight
+              color: Qt.darker(root.bar.foreground, 1.4)
+              font.family: root.bar.fontFamily
+              font.pixelSize: Style.font.body
+              font.letterSpacing: 1
+              anchors.verticalCenter: parent.verticalCenter
+            }
+          }
 
           Row {
-            id: weatherStats
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Style.space(44)
+            spacing: Style.space(12)
+
+            Text {
+              id: heroIcon
+              textFormat: Text.PlainText
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.verticalCenterOffset: 5
+              text: root.label || "—"
+              color: root.bar.foreground
+              font.family: root.bar.fontFamily
+              // Keep the condition glyph visually prominent without dominating the panel.
+              font.pixelSize: 48
+            }
+
+            Row {
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
+              // Keep a reading and unit in order in right-to-left layouts.
+              LayoutMirroring.enabled: false
+
+              Text {
+                id: tempBig
+                textFormat: Text.PlainText
+                text: root.reportTempNum || "—"
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: 44
+                font.bold: true
+              }
+              Text {
+                textFormat: Text.PlainText
+                text: root.current ? root.tempUnit : ""
+                color: root.bar.foreground
+                font.family: root.bar.fontFamily
+                font.pixelSize: 24
+                anchors.top: tempBig.top
+                anchors.topMargin: Style.space(10)
+              }
+            }
+          }
+        }
+
+        Column {
+          id: heroRight
+          visible: !!root.current
+          width: Style.space(220)
+          anchors.right: parent.right
+          anchors.rightMargin: Style.space(20)
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(10)
+
+          Row {
+            width: parent.width
+            spacing: Style.space(12)
 
             Column {
-              spacing: Style.space(5)
+              width: (parent.width - parent.spacing) / 2
+              spacing: Style.space(4)
               Text {
                 text: Commons.I18n.t("weather.feels")
                 textFormat: Text.PlainText
@@ -945,7 +941,8 @@ Panel {
             }
 
             Column {
-              spacing: Style.space(5)
+              width: (parent.width - parent.spacing) / 2
+              spacing: Style.space(4)
               Text {
                 text: Commons.I18n.t("weather.wind")
                 textFormat: Text.PlainText
@@ -962,9 +959,15 @@ Panel {
                 font.pixelSize: Style.font.title
               }
             }
+          }
+
+          Row {
+            width: parent.width
+            spacing: Style.space(12)
 
             Column {
-              spacing: Style.space(5)
+              width: (parent.width - parent.spacing) / 2
+              spacing: Style.space(4)
               Text {
                 text: Commons.I18n.t("weather.humid")
                 textFormat: Text.PlainText
@@ -982,9 +985,9 @@ Panel {
               }
             }
 
-            // Pressure, after humidity, with how far it moved today.
             Column {
-              spacing: Style.space(5)
+              width: (parent.width - parent.spacing) / 2
+              spacing: Style.space(4)
               Text {
                 text: root.strings.t("pressure")
                 textFormat: Text.PlainText
@@ -993,23 +996,27 @@ Panel {
                 font.pixelSize: Style.font.bodySmall
                 font.letterSpacing: 1
               }
-              Text {
-                textFormat: Text.PlainText
-                text: root.reportPressure
-                color: root.bar.foreground
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.title
-              }
-              Text {
-                textFormat: Text.PlainText
-                visible: text !== ""
-                text: root.reportPressureChange
-                color: Qt.darker(root.bar.foreground, 1.5)
-                font.family: root.bar.fontFamily
-                font.pixelSize: Style.font.caption
+              Row {
+                spacing: Style.space(4)
+                Text {
+                  textFormat: Text.PlainText
+                  text: root.reportPressure
+                  color: root.bar.foreground
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.body
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  visible: text !== ""
+                  text: root.reportPressureChange
+                  color: root.bar.foreground
+                  font.family: root.bar.fontFamily
+                  font.pixelSize: Style.font.body
+                }
               }
             }
           }
+        }
       }
 
       // ---- Geocoding suggestions while the location is being edited.
