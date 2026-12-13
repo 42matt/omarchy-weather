@@ -165,79 +165,89 @@ function formatAirValue(value, fmt) {
   return writeNumber(value, decimals, fmt)
 }
 
-// ---- Air stations (OpenAQ).
+// ---- Air stations (GIOŚ, Poland's state monitoring network; no key needed).
 
-// OpenAQ parameter name → our metric key.
+// GIOŚ indicator code → our metric key.
 var stationParameters = {
-  pm25: "pm2_5", pm10: "pm10", no2: "nitrogen_dioxide", o3: "ozone",
-  so2: "sulphur_dioxide", co: "carbon_monoxide"
+  "PM2.5": "pm2_5", "PM10": "pm10", "NO2": "nitrogen_dioxide", "O3": "ozone",
+  "SO2": "sulphur_dioxide", "CO": "carbon_monoxide"
 }
 
-// OpenAQ /v3/locations response → the nearest stations that reported in the
-// last two days and measure something the panel can show.
-function parseStations(raw, nowMs, limit) {
-  var results = JSON.parse(String(raw || "")).results || []
-  var now = nowMs || Date.now()
+function distanceKm(lat1, lon1, lat2, lon2) {
+  var rad = Math.PI / 180
+  var a = Math.pow(Math.sin((lat2 - lat1) * rad / 2), 2)
+    + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.pow(Math.sin((lon2 - lon1) * rad / 2), 2)
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(a)))
+}
+
+// Drops the city prefix the network puts on every name: "Warszawa, ul. Wokalna".
+function stationName(raw) {
+  var name = String(raw || "").trim()
+  var cut = name.indexOf(", ")
+  return (cut > 0 && cut < name.length - 2 ? name.slice(cut + 2) : name).slice(0, 60)
+}
+
+// GIOŚ /station/findAll → the stations within `radiusKm` of the point, nearest
+// first. Their sensors come from a second request.
+function parseStations(raw, latitude, longitude, radiusKm, limit) {
+  var list = JSON.parse(String(raw || ""))["Lista stacji pomiarowych"] || []
   var out = []
-  for (var i = 0; i < results.length; ++i) {
-    var r = results[i]
-    var last = r.datetimeLast ? Date.parse(r.datetimeLast.utc) : NaN
-    if (r.isMobile || !r.coordinates || isNaN(last) || now - last > 48 * 3600000) continue
-    var sensors = {}
-    var count = 0
-    var list = r.sensors || []
-    for (var j = 0; j < list.length; ++j) {
-      var key = list[j].parameter ? stationParameters[list[j].parameter.name] : undefined
-      if (!key) continue
-      if (sensors[key] === undefined) count++
-      sensors[key] = list[j].id
-    }
-    if (count === 0) continue
+  for (var i = 0; i < list.length; ++i) {
+    var r = list[i]
+    var lat = parseFloat(r["WGS84 φ N"])
+    var lon = parseFloat(r["WGS84 λ E"])
+    if (isNaN(lat) || isNaN(lon)) continue
+    var km = distanceKm(latitude, longitude, lat, lon)
+    if (km > radiusKm) continue
     out.push({
-      id: r.id,
-      name: String(r.name || r.locality || r.id).slice(0, 80),
-      latitude: r.coordinates.latitude,
-      longitude: r.coordinates.longitude,
-      distanceKm: Math.round((r.distance || 0) / 100) / 10,
-      official: r.isMonitor === true,
-      sensors: sensors
+      id: r["Identyfikator stacji"],
+      name: stationName(r["Nazwa stacji"]),
+      latitude: lat,
+      longitude: lon,
+      distanceKm: Math.round(km * 10) / 10,
+      official: true,
+      sensors: {}
     })
   }
   out.sort(function(a, b) { return a.distanceKm - b.distanceKm })
   return limit ? out.slice(0, limit) : out
 }
 
-// The graph is in µg/m³; some networks report gases by volume.
-function toMicrograms(value, units, key) {
-  var u = String(units || "").toLowerCase()
-  if (u !== "ppm" && u !== "ppb") return value
-  var molarMass = { nitrogen_dioxide: 46.01, ozone: 48.0, sulphur_dioxide: 64.07, carbon_monoxide: 28.01 }[key]
-  if (!molarMass) return null
-  return value * (u === "ppm" ? 1000 : 1) * molarMass / 24.45
+// GIOŚ /station/sensors/{id} → { metricKey: sensorId } for what the panel can show.
+// A station can list a metric twice (an old and a new sensor); the newer id wins.
+function parseSensors(raw) {
+  var list = JSON.parse(String(raw || ""))["Lista stanowisk pomiarowych dla podanej stacji"] || []
+  var sensors = {}
+  for (var i = 0; i < list.length; ++i) {
+    var key = stationParameters[list[i]["Wskaźnik - kod"]]
+    var id = list[i]["Identyfikator stanowiska"]
+    if (key && (sensors[key] === undefined || id > sensors[key])) sensors[key] = id
+  }
+  return sensors
 }
 
-// OpenAQ /v3/sensors/{id}/hours response → [{ ms, value }].
-function parseStationHours(raw, key) {
-  var results = JSON.parse(String(raw || "")).results || []
+// GIOŚ /data/getData/{sensorId} → [{ local, value }], where `local` is the
+// hour as "YYYY-MM-DDTHH:00" in the station's own clock, like the forecast's.
+// Gases come in µg/m³ except carbon monoxide, which is in mg/m³.
+function parseStationData(raw, key) {
+  var list = JSON.parse(String(raw || ""))["Lista danych pomiarowych"] || []
   var out = []
-  for (var i = 0; i < results.length; ++i) {
-    var r = results[i]
-    var end = r.period && r.period.datetimeTo ? Date.parse(r.period.datetimeTo.utc) : NaN
-    // Negative values are the networks' way of saying "broken".
-    if (isNaN(end) || r.value === null || r.value === undefined || r.value < 0) continue
-    var value = toMicrograms(Number(r.value), r.parameter ? r.parameter.units : "", key)
-    if (value !== null) out.push({ ms: end, value: value })
+  for (var i = 0; i < list.length; ++i) {
+    var value = list[i]["Wartość"]
+    var date = String(list[i]["Data"] || "")
+    if (value === null || value === undefined || isNaN(Number(value)) || Number(value) < 0 || date.length < 13) continue
+    out.push({ local: date.slice(0, 10) + "T" + date.slice(11, 13) + ":00", value: Number(value) * (key === "carbon_monoxide" ? 1000 : 1) })
   }
   return out
 }
 
 // Replaces the model's past with what the station measured; the forecast stays.
 // Returns the series untouched if the station has nothing in that window.
-function mergeStation(series, readings, offsetSeconds) {
+function mergeStation(series, readings) {
   if (!series || !readings || readings.length === 0) return series
   var byHour = {}
   for (var i = 0; i < readings.length; ++i)
-    byHour[new Date(readings[i].ms + (offsetSeconds || 0) * 1000).toISOString().slice(0, 13) + ":00"] = readings[i].value
+    byHour[readings[i].local] = readings[i].value
 
   var latest = -1
   var points = series.points.map(function(point, index) {
@@ -295,9 +305,10 @@ if (typeof module !== "undefined") {
     airLevel: airLevel,
     airLevelKey: airLevelKey,
     formatAirValue: formatAirValue,
+    distanceKm: distanceKm,
     parseStations: parseStations,
-    toMicrograms: toMicrograms,
-    parseStationHours: parseStationHours,
+    parseSensors: parseSensors,
+    parseStationData: parseStationData,
     mergeStation: mergeStation,
     parsePlaces: parsePlaces,
     usePlace: usePlace,

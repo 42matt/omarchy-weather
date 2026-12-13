@@ -47,7 +47,6 @@ Panel {
   function close() {
     if (root.editingLocation) root.cancelEditingLocation()
     root.pickingStation = false
-    root.airSetupOpen = false
     root.controller.hide()
   }
 
@@ -107,18 +106,12 @@ Panel {
   // The station dropdown is shown; its list is open.
   property bool pickingStation: false
   property bool stationMenuOpen: false
-  // The API key's own page, shown instead of the weather.
-  property bool airSetupOpen: false
   onPickingStationChanged: if (!pickingStation) focusContent()
-  onAirSetupOpenChanged: {
-    if (airSetupOpen) pickingStation = false
-    else focusContent()
-  }
 
   // Hands the keyboard back to the panel after a field or list had it.
   function focusContent() {
     Qt.callLater(function() {
-      if (panel.loadedContent && !root.airSetupOpen) panel.loadedContent.forceActiveFocus()
+      if (panel.loadedContent) panel.loadedContent.forceActiveFocus()
     })
   }
 
@@ -714,9 +707,9 @@ Panel {
     content: PanelKeyCatcher {
       id: keyCatcher
       property alias locationField: locationField
-      implicitHeight: root.airSetupOpen && setupPage.item ? setupPage.item.implicitHeight : weatherColumn.implicitHeight
+      implicitHeight: weatherColumn.implicitHeight
       anchors.fill: parent
-      blocked: root.editingLocation || root.stationMenuOpen || root.airSetupOpen
+      blocked: root.editingLocation || root.stationMenuOpen
       onReturnRequested: root.startEditingLocation()
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
@@ -730,17 +723,8 @@ Panel {
         boundsBehavior: Flickable.StopAtBounds
         interactive: contentHeight > height
 
-        Loader {
-          id: setupPage
-          width: weatherScroll.width
-          active: root.airSetupOpen
-          sourceComponent: AirKeySetup { panel: root }
-          onLoaded: weatherScroll.contentY = 0
-        }
-
         Column {
           id: weatherColumn
-          visible: !root.airSetupOpen
           width: weatherScroll.width
           spacing: Style.space(14)
 

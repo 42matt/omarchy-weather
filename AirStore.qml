@@ -3,8 +3,9 @@ import Quickshell
 import Quickshell.Io
 import "AirModel.js" as Air
 
-// The air section's data: recently used stations, the OpenAQ key, the stations
-// around the weather city, and the readings of the active one.
+// The air section's data: recently used stations, the stations around the
+// weather city, and the readings of the active one. Stations come from GIOŚ,
+// Poland's state air monitoring; it needs no account or key.
 Item {
   id: store
   visible: false
@@ -12,7 +13,8 @@ Item {
   // The metric on screen; only its sensor is fetched.
   property string metric: ""
 
-  readonly property string placesPath: Quickshell.env("HOME") + "/.local/state/omarchy/settings/weather-air-stations.json"
+  readonly property string api: "https://api.gios.gov.pl/pjp-api/v1/rest/"
+  readonly property string placesPath: Quickshell.env("HOME") + "/.local/state/omarchy/settings/weather-air-gios.json"
 
   // ---- Recently used stations.
   property var saved: ({ places: [], active: -1 })
@@ -41,120 +43,38 @@ Item {
     onLoaded: store.saved = Air.parsePlaces(text())
   }
 
-  // ---- OpenAQ key. Kept in the system keyring (Secret Service), never in a
-  //      file of this plugin, so it cannot end up in a git commit.
-  property bool hasKey: false
-  // "encrypted" | "plain" | "unknown": a keyring without a password stores
-  // its secrets as readable text, and the setup page says so.
-  property string keyringProtection: "unknown"
-  // How secret-tool finds our entry.
-  readonly property string secretId: "service 42matt.weather account openaq"
-
-  Component.onCompleted: {
-    keyCheckProc.running = true
-    keyringProc.running = true
-  }
-
-  Process {
-    id: keyCheckProc
-    command: ["sh", "-c", "secret-tool lookup " + store.secretId + " >/dev/null 2>&1"]
-    onExited: function(exitCode) {
-      if (exitCode !== 0) return
-      store.hasKey = true
-      store.findStations(null)
-      store.fetchReadings()
-    }
-  }
-
-  // Reads only the first bytes of the default keyring, which name its format.
-  Process {
-    id: keyringProc
-    command: ["sh", "-c", "d=\"${XDG_DATA_HOME:-$HOME/.local/share}/keyrings\"; n=$(cat \"$d/default\" 2>/dev/null); "
-      + "case \"$(head -c 12 \"$d/${n:-login}.keyring\" 2>/dev/null | tr -d '\\0')\" in "
-      + "GnomeKeyring*) echo encrypted ;; '[keyring]'*) echo plain ;; *) echo unknown ;; esac"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: store.keyringProtection = String(text || "").trim() || "unknown"
-    }
-  }
-
-  function saveKey(text) {
-    var key = String(text || "").trim()
-    if (!/^[A-Za-z0-9_-]{8,200}$/.test(key)) {
-      error = "rejected"
-      return
-    }
-    error = ""
-    keySaveProc.environment = { WEATHER_OPENAQ_KEY: key }
-    keySaveProc.running = true
-  }
-
-  function removeKey() {
-    Quickshell.execDetached(["sh", "-c", "secret-tool clear " + secretId])
-    stationProc.running = false
-    hasKey = false
-    stations = []
-    readings = ({})
-    listedSpot = ""
-    loading = false
-    error = ""
-  }
-
-  // The key travels by environment and pipe, never as a command argument,
-  // which other users could see in the process list.
-  Process {
-    id: keySaveProc
-    command: ["sh", "-c", "printf %s \"$WEATHER_OPENAQ_KEY\" | secret-tool store --label='Weather: OpenAQ API key' " + store.secretId]
-    onExited: function(exitCode) {
-      keySaveProc.environment = ({})
-      if (exitCode !== 0) {
-        store.error = "keyring"
-        return
-      }
-      store.hasKey = true
-      store.readings = ({})
-      store.listedSpot = ""
-      keyringProc.running = true
-      store.findStations(null)
-      store.fetchReadings()
-    }
-  }
-
-  function openAq(path) {
-    return ["sh", "-c", "printf 'X-API-Key: %s\\n' \"$(secret-tool lookup " + secretId + ")\""
-      + " | curl -sS --max-time 10 --max-filesize 8000000 -H @- -w '\\n%{http_code}' \"$1\"",
-      "sh", "https://api.openaq.org/v3/" + path]
-  }
-
   // curl's output is the body, then the status on its own line.
   function response(text) {
     var raw = String(text || "")
     var cut = raw.lastIndexOf("\n")
     var status = parseInt(raw.slice(cut + 1), 10)
     var failure = ""
-    if (status === 401 || status === 403) failure = "rejected"
-    else if (status === 429) failure = "rate"
+    if (status === 429) failure = "rate"
     else if (status !== 200) failure = "unreachable"
     return { status: status, body: raw.slice(0, cut), error: failure }
   }
 
-  // ---- Stations around the weather city. Only the city's rough coordinates
-  //      are sent; there is no address to type.
+  function get(path) {
+    return ["sh", "-c", "curl -sS --max-time 10 --max-filesize 8000000 -w '\\n%{http_code}' \"$1\"", "sh", api + path]
+  }
+
+  // ---- Stations around the weather city. Everything is filtered here: the
+  //      network is asked for its whole list, not for the city.
   property var around: null
   property var stations: []
+  property var candidates: []
   property bool loading: false
-  // "" | "rejected" | "rate" | "unreachable" | "keyring"
+  // "" | "rate" | "unreachable"
   property string error: ""
   // Which spot the list is for, and when it arrived (kept for an hour).
   property string listedSpot: ""
   property real listedAt: 0
-  // Something to open the dropdown for. Without a key it opens the setup page.
-  readonly property bool available: !hasKey || error !== "" || places.length > 0 || stations.length > 0
+  // Something to open the dropdown for.
+  readonly property bool available: places.length > 0 || stations.length > 0 || loading || error !== ""
 
   function findStations(point) {
     if (point) around = point
-    if (!around || !hasKey) return
-    // Two decimals is about a kilometre: plenty for a 25 km search.
+    if (!around) return
     var spot = Number(around.latitude).toFixed(2) + "," + Number(around.longitude).toFixed(2)
     if (spot === listedSpot && (loading || Date.now() - listedAt < 3600000)) return
     listedSpot = spot
@@ -163,8 +83,9 @@ Item {
     stations = []
     loading = true
     stationProc.running = false
+    sensorProc.running = false
     Qt.callLater(function() {
-      stationProc.command = store.openAq("locations?coordinates=" + store.listedSpot + "&radius=25000&limit=1000")
+      stationProc.command = store.get("station/findAll?size=500")
       stationProc.running = true
     })
   }
@@ -176,17 +97,47 @@ Item {
       onStreamFinished: {
         if (!String(text || "")) return
         var reply = store.response(text)
-        store.loading = false
         store.error = reply.error
-        // A bad key brings the setup page back.
-        if (reply.status === 401 || reply.status === 403) store.hasKey = false
-        if (reply.error) return
+        if (reply.error) { store.loading = false; return }
         try {
-          store.stations = Air.parseStations(reply.body, Date.now())
-          store.listedAt = Date.now()
+          store.candidates = Air.parseStations(reply.body, Number(store.around.latitude), Number(store.around.longitude), 25, 8)
         } catch (e) {
           store.error = "unreachable"
+          store.loading = false
+          return
         }
+        if (store.candidates.length === 0) {
+          store.loading = false
+          store.listedAt = Date.now()
+          return
+        }
+        // One request per station for what it measures, one after another.
+        sensorProc.command = ["sh", "-c",
+          "for id; do printf '%s\\t' \"$id\"; curl -sS --max-time 10 \"$0/station/sensors/$id?size=500\" | tr -d '\\n'; printf '\\n'; done",
+          store.api.replace(/\/$/, "")].concat(store.candidates.map(function(c) { return String(c.id) }))
+        sensorProc.running = true
+      }
+    }
+  }
+
+  Process {
+    id: sensorProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var byId = {}
+        String(text || "").split("\n").forEach(function(line) {
+          var cut = line.indexOf("\t")
+          if (cut < 0) return
+          try { byId[line.slice(0, cut)] = Air.parseSensors(line.slice(cut + 1)) } catch (e) {}
+        })
+        store.stations = store.candidates.filter(function(c) {
+          c.sensors = byId[String(c.id)] || {}
+          return Object.keys(c.sensors).length > 0
+        })
+        store.loading = false
+        store.listedAt = Date.now()
+        if (store.stations.length === 0) store.error = "unreachable"
       }
     }
   }
@@ -202,13 +153,12 @@ Item {
   onWantedSensorChanged: fetchReadings()
 
   function fetchReadings() {
-    if (!hasKey || !wantedSensor || readingProc.running) return
+    if (!wantedSensor || readingProc.running) return
     var cached = readings[wantedSensor]
     if (cached && Date.now() - cached.at < 600000) return
     fetchingSensor = wantedSensor
     fetchingMetric = metric
-    var from = new Date(Date.now() - 48 * 3600000).toISOString().slice(0, 19) + "Z"
-    readingProc.command = openAq("sensors/" + fetchingSensor + "/hours?limit=100&datetime_from=" + from)
+    readingProc.command = get("data/getData/" + fetchingSensor + "?size=100")
     readingProc.running = true
   }
 
@@ -221,7 +171,7 @@ Item {
         var previous = store.readings[store.fetchingSensor]
         var entry = { at: Date.now(), values: previous ? previous.values : [], error: reply.error }
         if (!reply.error) {
-          try { entry.values = Air.parseStationHours(reply.body, store.fetchingMetric) }
+          try { entry.values = Air.parseStationData(reply.body, store.fetchingMetric) }
           catch (e) { entry.error = "unreachable" }
         }
         var next = Object.assign({}, store.readings)
@@ -232,4 +182,6 @@ Item {
       }
     }
   }
+
+  Component.onCompleted: fetchReadings()
 }

@@ -31,7 +31,7 @@ Column {
   readonly property var series: {
     var reopened = panel.opened
     var model = Air.airSeries(panel.airReport, field, Date.now())
-    return model ? Air.mergeStation(model, store.activeReadings, panel.airReport.utc_offset_seconds) : null
+    return model ? Air.mergeStation(model, store.activeReadings) : null
   }
   readonly property bool measured: !!series && series.measured === true
   // Stations lag an hour or more, so "current" is their latest reading.
@@ -91,8 +91,7 @@ Column {
     if (!chosen) store.stations.forEach(function(s) { if (String(s.id) === value) chosen = s })
     Qt.callLater(function() {
       panel.pickingStation = false
-      if (value === "key") panel.airSetupOpen = true
-      else if (value === "city") store.useCity()
+      if (value === "city") store.useCity()
       else if (chosen) {
         // Land on something the station actually measures.
         if (!chosen.sensors[panel.airSettings.active]) {
@@ -108,7 +107,7 @@ Column {
   // ---- Current reading on the left; where the data comes from on the right.
   Item {
     width: parent.width
-    height: Math.max(section.series ? reading.height : 0, stationChip.height)
+    height: Math.max(section.series ? reading.height : 0, stationChip.visible ? stationChip.height : 0)
 
     Row {
       id: reading
@@ -170,23 +169,21 @@ Column {
     // The weather model, or the measuring station; click to choose.
     Button {
       id: stationChip
+      visible: section.store.available || section.panel.pickingStation
       anchors.right: parent.right
+      // Never wider than the room beside the reading, so the two cannot overlap.
+      width: Math.min(implicitWidth, parent.width - (reading.visible ? reading.width : 0) - Style.space(12))
       anchors.verticalCenter: parent.verticalCenter
       text: (section.store.place ? section.store.place.name : section.strings.t("air.sourceModel")).toUpperCase() + " ▾"
       iconText: "\u{F034E}"
       iconSize: Style.font.body
       tooltipText: section.strings.t("station.button")
-      enabled: section.store.available || section.panel.pickingStation
       bordered: section.panel.pickingStation || !!section.store.place
       foreground: Qt.darker(section.foreground, 1.4)
       fontFamily: section.fontFamily
       fontSize: Style.font.body
       verticalPadding: Style.space(2)
-      onClicked: {
-        // Without a key, explain first.
-        if (!section.store.hasKey) section.panel.airSetupOpen = true
-        else section.panel.pickingStation = !section.panel.pickingStation
-      }
+      onClicked: section.panel.pickingStation = !section.panel.pickingStation
     }
   }
 
@@ -219,7 +216,6 @@ Column {
             description: section.strings.t(s.official ? "station.official" : "station.sensor").arg(Commons.I18n.formatNumber(s.distanceKm))
           })
         })
-        out.push({ value: "key", label: section.strings.t("station.key") })
         return out
       }
 
