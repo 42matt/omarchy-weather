@@ -29,11 +29,11 @@ function formatPressure(hPa, useImperial, fmt) {
   return useImperial ? writeNumber(hPa * 0.02953, 2, fmt) + " inHg" : writeNumber(Math.round(hPa), 0, fmt) + " hPa"
 }
 
-// "▲ 0.4%" / "▼ 1.2%" / "= 0.0%"
+// "▲ 0.4%" / "▼ 1.2%" / "●" when flat
 function formatPressureChange(percent, fmt) {
   if (percent === null || percent === undefined || isNaN(percent)) return ""
   var size = writeNumber(Math.abs(percent), 1, fmt) + "%"
-  if (Math.abs(percent) < 0.05) return "= " + size
+  if (Math.abs(percent) < 0.05) return "●"
   return (percent > 0 ? "▲ " : "▼ ") + size
 }
 
